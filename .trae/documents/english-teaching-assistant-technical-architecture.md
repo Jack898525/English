@@ -29,27 +29,33 @@ graph TD
 
 ## 2. 技术描述
 
-- **前端框架**: React@18 + Tailwind CSS@3 + Vite
-- **路由管理**: React Router@6
-- **初始化工具**: vite-init
-- **后端服务**: Supabase (提供认证、数据库、存储服务)
-- **状态管理**: React Context + useState/useEffect
-- **UI组件库**: Headless UI (可选，用于复杂交互组件)
+* **前端框架**: React\@18 + Tailwind CSS\@3 + Vite
+
+* **路由管理**: React Router\@6
+
+* **初始化工具**: vite-init
+
+* **后端服务**: Supabase (提供认证、数据库、存储服务)
+
+* **状态管理**: React Context + useState/useEffect
+
+* **UI组件库**: Headless UI (可选，用于复杂交互组件)
 
 ## 3. 路由定义
 
-| 路由路径 | 页面名称 | 功能描述 |
-|----------|----------|----------|
-| / | 学生与词库看板 | 默认首页，展示学生管理和词库概览 |
-| /dashboard | 学生与词库看板 | 学生管理、词库统计、学习进度展示 |
-| /workshop | 单词表制作工坊 | 词汇编辑、分类管理、多媒体内容制作 |
+| 路由路径       | 页面名称    | 功能描述              |
+| ---------- | ------- | ----------------- |
+| /          | 学生与词库看板 | 默认首页，展示学生管理和词库概览  |
+| /dashboard | 学生与词库看板 | 学生管理、词库统计、学习进度展示  |
+| /workshop  | 单词表制作工坊 | 词汇编辑、分类管理、多媒体内容制作 |
 | /classroom | 沉浸式互动课堂 | 实时互动教学、游戏化练习、课堂反馈 |
-| /login | 登录页面 | 用户身份验证 |
-| /register | 注册页面 | 新用户注册 |
+| /login     | 登录页面    | 用户身份验证            |
+| /register  | 注册页面    | 新用户注册             |
 
 ## 4. 核心组件结构
 
 ### 4.1 布局组件
+
 ```typescript
 // Layout.tsx
 interface LayoutProps {
@@ -59,6 +65,7 @@ interface LayoutProps {
 ```
 
 ### 4.2 导航组件
+
 ```typescript
 // Navigation.tsx
 interface NavigationProps {
@@ -72,6 +79,7 @@ interface NavigationProps {
 ```
 
 ### 4.3 页面状态管理
+
 ```typescript
 // PageContext.tsx
 interface PageContextType {
@@ -85,6 +93,7 @@ interface PageContextType {
 ## 5. 数据模型设计
 
 ### 5.1 用户模型
+
 ```mermaid
 erDiagram
   USER ||--o{ VOCABULARY : creates
@@ -102,6 +111,7 @@ erDiagram
 ```
 
 ### 5.2 词汇模型
+
 ```mermaid
 erDiagram
   VOCABULARY ||--o{ VOCABULARY_CATEGORY : belongs_to
@@ -121,6 +131,7 @@ erDiagram
 ```
 
 ### 5.3 学生进度模型
+
 ```mermaid
 erDiagram
   STUDENT ||--o{ STUDENT_PROGRESS : has
@@ -140,6 +151,7 @@ erDiagram
 ## 6. 数据库定义
 
 ### 6.1 用户表
+
 ```sql
 -- 创建用户表
 CREATE TABLE users (
@@ -157,6 +169,7 @@ CREATE INDEX idx_users_role ON users(role);
 ```
 
 ### 6.2 词汇表
+
 ```sql
 -- 创建词汇表
 CREATE TABLE vocabularies (
@@ -180,6 +193,7 @@ CREATE INDEX idx_vocabularies_category ON vocabularies(category);
 ```
 
 ### 6.3 学生进度表
+
 ```sql
 -- 创建学生进度表
 CREATE TABLE student_progress (
@@ -203,6 +217,7 @@ CREATE INDEX idx_progress_mastery ON student_progress(mastery_level);
 ## 7. Supabase权限配置
 
 ### 7.1 基础权限设置
+
 ```sql
 -- 授予匿名用户基本读取权限
 GRANT SELECT ON vocabularies TO anon;
@@ -215,6 +230,7 @@ GRANT ALL PRIVILEGES ON users TO authenticated;
 ```
 
 ### 7.2 RLS (Row Level Security) 策略
+
 ```sql
 -- 词汇表策略：用户只能查看和编辑自己创建的词汇
 ALTER TABLE vocabularies ENABLE ROW LEVEL SECURITY;
@@ -248,3 +264,4 @@ src/
 ├── utils/             # 工具函数
 └── types/             # TypeScript类型定义
 ```
+

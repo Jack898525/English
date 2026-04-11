@@ -1,11 +1,11 @@
-import { Presentation, StopCircle, ArrowLeft, X, Check, Plus, Wand2, Ghost, ChevronDown, RefreshCw, UploadCloud, PlayCircle, CheckCircle2, Image as ImageIcon, Loader2 } from "lucide-react";
+import { Presentation, StopCircle, ArrowLeft, X, Check, Plus, Wand2, Ghost, ChevronDown, RefreshCw, UploadCloud, PlayCircle, CheckCircle2, Image as ImageIcon, Loader2, BookOpen, Trash2 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { generateExampleSentence, cleanOcrText } from "../../aiService";
+import { generateExampleSentence, cleanOcrText, generateWordDetails, WordDetails } from "../../aiService";
 import { useStore } from "../../store/useStore";
-import { checkWordHistory, saveMistakes, updateWordStatus } from "../../supabaseClient";
+import { checkWordHistory, saveMistakes, updateWordStatus, supabase } from "../../supabaseClient";
 import Tesseract, { PSM } from "tesseract.js";
 
 interface Flashcard {
@@ -53,7 +53,7 @@ export default function Classroom() {
   const [reviewResults, setReviewResults] = useState<Record<number, "known" | "unknown">>({});
   const [expandedSummaryCardId, setExpandedSummaryCardId] = useState<number | null>(null);
   
-  const [dynamicExamples, setDynamicExamples] = useState<Record<number, string>>({});
+  const [dynamicDetails, setDynamicDetails] = useState<Record<number, WordDetails>>({});
   const [isGenerating, setIsGenerating] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -64,6 +64,12 @@ export default function Classroom() {
 
   // 未掌握单词记录数组
   const [unlearnedWords, setUnlearnedWords] = useState<string[]>([]);
+
+  // 词库选题模态框相关
+  const [showVocabModal, setShowVocabModal] = useState(false);
+  const [vocabList, setVocabList] = useState<any[]>([]);
+  const [selectedVocabIds, setSelectedVocabIds] = useState<Set<string>>(new Set());
+  const [isLoadingVocab, setIsLoadingVocab] = useState(false);
 
   // 如果没有选中学生，默认回退或者处理
   useEffect(() => {
@@ -116,8 +122,28 @@ export default function Classroom() {
   };
 
   const currentCard = wordList[currentIndex];
-  // 优先使用 AI 生成的新例句，否则使用默认例句
-  const displayExample = currentCard ? (dynamicExamples[currentCard.id] || currentCard.example) : "";
+  // 优先使用 AI 生成的内容，否则使用默认占位
+  const displayExample = currentCard ? (dynamicDetails[currentCard.id]?.example || currentCard.example) : "";
+  const displayPos = currentCard ? (dynamicDetails[currentCard.id]?.pos || currentCard.pos) : "";
+  const displayMeaning = currentCard ? (dynamicDetails[currentCard.id]?.meaning || currentCard.meaning) : "";
+
+  // 自动为当前卡片获取释义和例句
+  useEffect(() => {
+    const fetchDetails = async () => {
+      if (isClassStarted && currentCard && !dynamicDetails[currentCard.id]) {
+        setIsLoadingExample(true); // 可以共用一个 loading 状态
+        try {
+          const details = await generateWordDetails(currentCard.word);
+          setDynamicDetails(prev => ({ ...prev, [currentCard.id]: details }));
+        } catch (err) {
+          console.error("自动获取单词释义失败:", err);
+        } finally {
+          setIsLoadingExample(false);
+        }
+      }
+    };
+    fetchDetails();
+  }, [currentCard, isClassStarted, dynamicDetails]);
 
   const handleStartClass = async () => {
     if (!importText.trim()) return;
@@ -130,9 +156,9 @@ export default function Classroom() {
       .map((w, i) => ({
         id: Date.now() + i,
         word: w,
-        pos: "n/v/adj.",
-        meaning: "点击查看释义 (暂无)",
-        example: "Click the ghost button to generate an example with AI."
+        pos: "加载中...",
+        meaning: "正在获取 AI 释义...",
+        example: "Loading example from AI..."
       }));
 
     if (parsedWords.length > 0) {
@@ -140,7 +166,7 @@ export default function Classroom() {
       setIsClassStarted(true);
       setCurrentIndex(0);
       setReviewResults({});
-      setDynamicExamples({});
+      setDynamicDetails({});
       
       // 在课堂导入时，立刻将单词全量同步到该学生的数据库记录中
       if (currentStudent) {
@@ -152,6 +178,54 @@ export default function Classroom() {
       }
     }
   };
+
+  // --- 从词库中选择功能 ---
+  const handleOpenVocabModal = async () => {
+    if (!currentStudent) return;
+    setShowVocabModal(true);
+    setIsLoadingVocab(true);
+    try {
+      const { data, error } = await supabase
+        .from('student_mistakes')
+        .select('*')
+        .eq('student_id', currentStudent.id)
+        .order('last_wrong_date', { ascending: false });
+      if (error) throw error;
+      setVocabList(data || []);
+      setSelectedVocabIds(new Set()); // Reset selection
+    } catch (err) {
+      console.error("获取词库失败:", err);
+      alert("获取词库失败");
+    } finally {
+      setIsLoadingVocab(false);
+    }
+  };
+
+
+
+  const handleStartFromVocab = () => {
+    const selectedWords = vocabList.filter(v => selectedVocabIds.has(v.id));
+    if (selectedWords.length === 0) {
+      alert("请至少选择一个单词");
+      return;
+    }
+
+    const parsedWords = selectedWords.map((v, i) => ({
+      id: Date.now() + i, // 生成新的ID以配合Flashcard渲染
+      word: v.word,
+      pos: v.pos || "加载中...",
+      meaning: v.meaning && v.meaning !== "暂无释义" && v.meaning !== "点击查看释义 (暂无)" ? v.meaning : "正在获取 AI 释义...",
+      example: v.example && v.example !== "暂无例句" && v.example !== "Click the ghost button to generate an example with AI." ? v.example : "Loading example from AI..."
+    }));
+
+    setWordList(parsedWords);
+    setIsClassStarted(true);
+    setCurrentIndex(0);
+    setReviewResults({});
+    setDynamicDetails({});
+    setShowVocabModal(false);
+  };
+  // --- 结束 ---
 
   const handleImageUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -310,9 +384,13 @@ export default function Classroom() {
     setIsGenerating(true);
     try {
       const newSentence = await generateExampleSentence(currentCard.word);
-      setDynamicExamples(prev => ({
+      setDynamicDetails(prev => ({
         ...prev,
-        [currentCard.id]: newSentence
+        [currentCard.id]: {
+          pos: prev[currentCard.id]?.pos || currentCard.pos,
+          meaning: prev[currentCard.id]?.meaning || currentCard.meaning,
+          example: newSentence
+        }
       }));
       // 强制展开例句显示
       setShowExample(true);
@@ -420,7 +498,15 @@ export default function Classroom() {
               )}
             </div>
 
-            <div className="flex justify-end mt-2">
+            <div className="flex justify-between items-center mt-2">
+              <button 
+                onClick={handleOpenVocabModal}
+                disabled={isProcessingImage}
+                className="text-sm flex items-center gap-1.5 font-medium text-slate-400 hover:text-purple-400 transition-colors"
+              >
+                <BookOpen className="w-4 h-4" />
+                从词库中选题
+              </button>
               <button 
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isProcessingImage}
@@ -492,8 +578,8 @@ export default function Classroom() {
                           className="overflow-hidden"
                         >
                           <div className="p-6 border-t border-slate-200 flex items-center justify-center gap-3">
-                            <span className="px-3 py-1 bg-blue-100 text-blue-700 text-sm font-bold rounded-lg">{currentCard.pos}</span>
-                            <span className="text-2xl font-bold text-slate-800">{currentCard.meaning}</span>
+                            <span className="px-3 py-1 bg-blue-100 text-blue-700 text-sm font-bold rounded-lg">{displayPos}</span>
+                            <span className="text-2xl font-bold text-slate-800">{displayMeaning}</span>
                           </div>
                         </motion.div>
                       )}
@@ -567,6 +653,9 @@ export default function Classroom() {
                   {wordList.map((card) => {
                     const status = reviewResults[card.id];
                     const isExpanded = expandedSummaryCardId === card.id;
+                    const summaryPos = dynamicDetails[card.id]?.pos || card.pos;
+                    const summaryMeaning = dynamicDetails[card.id]?.meaning || card.meaning;
+                    const summaryExample = dynamicDetails[card.id]?.example || card.example;
 
                     return (
                       <div 
@@ -591,7 +680,7 @@ export default function Classroom() {
                         <div className="flex items-baseline gap-3 mb-3 pr-20">
                           <span className="text-xl font-bold text-white group-hover:text-blue-400 transition-colors">{card.word}</span>
                         </div>
-                        <p className="text-sm text-slate-400 italic font-serif">"{card.example}"</p>
+                        <p className="text-sm text-slate-400 italic font-serif">"{summaryExample}"</p>
 
                         {/* 点击展开释义区 */}
                         <AnimatePresence>
@@ -603,8 +692,8 @@ export default function Classroom() {
                               className="overflow-hidden"
                             >
                               <div className="pt-3 border-t border-slate-700/50 flex items-center gap-3">
-                                <span className="text-xs font-medium text-slate-400 bg-slate-700 px-2 py-0.5 rounded">{card.pos}</span>
-                                <span className="text-sm font-medium text-blue-200">{card.meaning}</span>
+                                <span className="text-xs font-medium text-slate-400 bg-slate-700 px-2 py-0.5 rounded">{summaryPos}</span>
+                                <span className="text-sm font-medium text-blue-200">{summaryMeaning}</span>
                               </div>
                             </motion.div>
                           )}
@@ -740,6 +829,121 @@ export default function Classroom() {
                 >
                   <ArrowLeft className="w-5 h-5" />
                   返回看板
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 词库选题模态框 */}
+      <AnimatePresence>
+        {showVocabModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm">
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full flex flex-col overflow-hidden max-h-[85vh]"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-slate-100 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-purple-100 rounded-full flex items-center justify-center">
+                    <BookOpen className="w-5 h-5 text-purple-600" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-slate-800">从词库中选择单词</h3>
+                    <p className="text-sm text-slate-500">
+                      已选择 {selectedVocabIds.size} 个单词
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setShowVocabModal(false)}
+                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
+                >
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+
+              {/* Content */}
+              <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
+                {isLoadingVocab ? (
+                  <div className="flex flex-col items-center justify-center h-48 text-slate-400">
+                    <Loader2 className="w-8 h-8 animate-spin mb-4 text-purple-500" />
+                    <p>正在加载词库数据...</p>
+                  </div>
+                ) : vocabList.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-48 text-slate-400">
+                    <Ghost className="w-12 h-12 mb-4 text-slate-300" />
+                    <p>该学生词库中暂无单词记录</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {vocabList.map(item => {
+                      const isSelected = selectedVocabIds.has(item.id);
+                      return (
+                        <div 
+                          key={item.id}
+                          className={clsx(
+                            "flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer",
+                            isSelected 
+                              ? "bg-purple-50 border-purple-200 shadow-sm" 
+                              : "bg-white border-slate-200 hover:border-purple-200 hover:shadow-sm"
+                          )}
+                          onClick={() => {
+                            setSelectedVocabIds(prev => {
+                              const newSet = new Set(prev);
+                              if (newSet.has(item.id)) newSet.delete(item.id);
+                              else newSet.add(item.id);
+                              return newSet;
+                            });
+                          }}
+                        >
+                          <div className="flex items-center gap-4 flex-1 overflow-hidden">
+                            <div className={clsx(
+                              "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
+                              isSelected ? "border-purple-500 bg-purple-500" : "border-slate-300"
+                            )}>
+                              {isSelected && <Check className="w-3 h-3 text-white" />}
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="font-bold text-slate-800 truncate">{item.word}</h4>
+                              <p className="text-xs text-slate-500 truncate">
+                                {item.meaning && item.meaning !== "暂无释义" ? item.meaning : "未获取释义"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="p-6 border-t border-slate-100 bg-white flex justify-between items-center shrink-0">
+                <button
+                  onClick={() => {
+                    if (selectedVocabIds.size === vocabList.length) {
+                      setSelectedVocabIds(new Set());
+                    } else {
+                      setSelectedVocabIds(new Set(vocabList.map(v => v.id)));
+                    }
+                  }}
+                  className="text-sm font-medium text-purple-600 hover:text-purple-700"
+                >
+                  {selectedVocabIds.size === vocabList.length ? "取消全选" : "全选"}
+                </button>
+
+                <button
+                  onClick={handleStartFromVocab}
+                  disabled={selectedVocabIds.size === 0}
+                  className="flex items-center gap-2 px-8 py-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold shadow-lg shadow-purple-500/20 transition-all hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0 disabled:cursor-not-allowed"
+                >
+                  <PlayCircle className="w-5 h-5" />
+                  开始上课
                 </button>
               </div>
             </motion.div>

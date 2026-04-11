@@ -39,6 +39,73 @@ export async function generateExampleSentence(word: string): Promise<string> {
   return generatedText.replace(/^["']|["']$/g, ''); 
 }
 
+export interface WordDetails {
+  pos: string;
+  meaning: string;
+  example: string;
+}
+
+export async function generateWordDetails(word: string): Promise<WordDetails> {
+  validateApiKey();
+
+  const response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${ZHIPU_API_KEY}`
+    },
+    body: JSON.stringify({
+      model: 'glm-4-flash',
+      messages: [
+        {
+          role: 'user',
+          content: `请提供英文单词 "${word}" 的词性、中文释义，以及一个适合中国小学生难度理解的英文例句。
+请必须严格以合法的 JSON 格式返回，不要有任何多余的 Markdown 标记或废话。格式如下：
+{
+  "pos": "n.",
+  "meaning": "苹果",
+  "example": "I eat an apple."
+}`
+        }
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.7,
+      max_tokens: 500
+    })
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json();
+    throw new Error(errorData.error?.message || '调用智谱 AI API 失败');
+  }
+
+  const data = await response.json();
+  const aiResponseText = data.choices[0]?.message?.content?.trim() || "";
+  
+  // 1. 增强 JSON 解析容错：清除 Markdown 标记
+  let cleanJsonStr = aiResponseText.replace(/```json|```/g, '').trim();
+  
+  // 2. 暴力的字符串截取：提取最外层的 {}
+  const startIndex = cleanJsonStr.indexOf('{');
+  const endIndex = cleanJsonStr.lastIndexOf('}');
+  if (startIndex !== -1 && endIndex !== -1) {
+    cleanJsonStr = cleanJsonStr.substring(startIndex, endIndex + 1);
+  }
+  
+  try {
+    return JSON.parse(cleanJsonStr) as WordDetails;
+  } catch (error) {
+    console.warn("初次 JSON 解析失败，尝试智能重试...");
+    try {
+      const fallbackStr = cleanJsonStr.replace(/\}\s*\}+$/, '}');
+      return JSON.parse(fallbackStr) as WordDetails;
+    } catch (fallbackError) {
+      console.error("JSON解析失败的数据:", aiResponseText);
+      throw new Error("AI 返回数据格式错误，请重试");
+    }
+  }
+}
+
 export interface GeneratedWordData {
   word: string;
   translation: string;

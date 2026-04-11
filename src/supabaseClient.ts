@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { generateWordDetails } from './aiService'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -43,7 +44,7 @@ export const saveMistakes = async (studentId: string, words: string[], date: str
     // --- 2. 检查 student_mistakes (作为全量词库) ---
     const { data: existingRecords, error: queryError } = await supabase
       .from('student_mistakes')
-      .select('id, mistake_count')
+      .select('id, mistake_count, meaning')
       .eq('student_id', studentId)
       .ilike('word', cleanWord);
 
@@ -53,6 +54,17 @@ export const saveMistakes = async (studentId: string, words: string[], date: str
     }
 
     if (!existingRecords || existingRecords.length === 0) {
+      // 尝试自动获取 AI 释义
+      let aiMeaning = "暂无释义";
+      let aiExample = "暂无例句";
+      try {
+        const details = await generateWordDetails(cleanWord);
+        aiMeaning = details.meaning || aiMeaning;
+        aiExample = details.example || aiExample;
+      } catch (err) {
+        console.error(`入库时自动获取 ${cleanWord} 释义失败:`, err);
+      }
+
       // 不存在，插入新记录（全量录入），初始为未学/接触状态
       const { error: insertError } = await supabase
         .from('student_mistakes')
@@ -60,13 +72,33 @@ export const saveMistakes = async (studentId: string, words: string[], date: str
           student_id: studentId,
           word: cleanWord,
           last_wrong_date: date,
-          mistake_count: 0
+          mistake_count: 0,
+          meaning: aiMeaning,
+          example: aiExample
         });
 
       if (insertError) {
         console.error(`插入单词 ${cleanWord} 失败:`, insertError);
       } else {
-        console.log(`成功全量插入新单词: ${cleanWord}`);
+        console.log(`成功全量插入新单词并补全释义: ${cleanWord}`);
+      }
+    } else {
+      // 检查如果已存在但依然没有释义，进行静默补充
+      const record = existingRecords[0];
+      if (!record.meaning || record.meaning === "暂无释义" || record.meaning === "点击查看释义 (暂无)") {
+        try {
+          const details = await generateWordDetails(cleanWord);
+          await supabase
+            .from('student_mistakes')
+            .update({
+              meaning: details.meaning,
+              example: details.example
+            })
+            .eq('id', record.id);
+          console.log(`已存在的记录补充释义成功: ${cleanWord}`);
+        } catch (err) {
+          console.error(`补全已存在记录 ${cleanWord} 释义失败:`, err);
+        }
       }
     }
   }

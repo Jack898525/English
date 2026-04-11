@@ -3,6 +3,8 @@ import { BookOpen, User, LayoutDashboard, Hammer, Presentation } from "lucide-re
 import clsx from "clsx";
 
 export default function Layout() {
+  //用于制定三个导航栏，path是相应的实现路径，icon是图标，是从lucide库里面导入的。
+  //流程是用户点击导航栏，url变成workshop，路由检测到路径变化，然后渲染组件形成页面
   const navItems = [
     { name: "学生与词库看板", path: "/dashboard", icon: LayoutDashboard },
     { name: "单词表制作工坊", path: "/workshop", icon: Hammer },
@@ -10,9 +12,12 @@ export default function Layout() {
   ];
 
   return (
+    //整体布局：flex垂直布局 h-screen 表示高度占满全屏 bg-slate-50 表示背景颜色为灰色 
     <div className="flex flex-col h-screen bg-slate-50 font-sans">
       {/* 顶部导航栏 */}
+
       <header className="bg-blue-800 text-white shrink-0 shadow-md z-10">
+
         <div className="h-16 flex items-center justify-between px-6">
           <div className="flex items-center gap-3">
             <BookOpen className="w-6 h-6" />
@@ -26,6 +31,7 @@ export default function Layout() {
           </div>
         </div>
         {/* 顶部导航菜单 */}
+        //bg-blue-900/40 900表示深蓝色 40表示透明度为40%的半透明 broder-t代表顶部边框 
         <div className="bg-blue-900/40 px-6 py-3 border-t border-blue-700/50 shadow-inner">
           <nav className="flex space-x-4">
             {navItems.map((item) => {

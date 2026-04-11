@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import { ArrowLeft, BookOpen, Calendar, ChevronRight, Loader2, PartyPopper, PlayCircle, Plus, UploadCloud, Image as ImageIcon, X, Check } from "lucide-react";
+import { ArrowLeft, BookOpen, Calendar, ChevronRight, Loader2, PartyPopper, PlayCircle, Plus, UploadCloud, Image as ImageIcon, X, Check, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { supabase } from "../../supabaseClient";
 import { useStore } from "../../store/useStore";
 import Tesseract, { PSM } from "tesseract.js";
-import { cleanOcrText } from "../../aiService";
+import { cleanOcrText, generateWordDetails } from "../../aiService";
 
 interface MistakeRecord {
   id: string;
@@ -38,7 +38,7 @@ export default function StudentSpace() {
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
+
   // 抽出 fetchMistakes 为可复用函数，方便保存后刷新
   const fetchMistakes = async (studentId: string) => {
     setIsLoading(true);
@@ -52,6 +52,55 @@ export default function StudentSpace() {
       if (error) throw error;
 
       if (data && data.length > 0) {
+        // --- 开始静默补全历史缺失释义的逻辑 ---
+        const needsUpdateRecords = data.filter((r: any) => !r.meaning || r.meaning === "暂无释义" || r.meaning === "点击查看释义 (暂无)");
+        
+        if (needsUpdateRecords.length > 0) {
+          console.log(`发现 ${needsUpdateRecords.length} 个缺失释义的历史单词，开始静默补全...`);
+          // 不 await 阻塞渲染，在后台异步补充并重新拉取数据
+          (async () => {
+            let updated = false;
+            for (const record of needsUpdateRecords) {
+              try {
+                const details = await generateWordDetails(record.word);
+                await supabase
+                  .from('student_mistakes')
+                  .update({ meaning: details.meaning, example: details.example })
+                  .eq('id', record.id);
+                updated = true;
+              } catch (err) {
+                console.error(`静默补全历史单词 ${record.word} 失败:`, err);
+              }
+            }
+            // 如果有更新成功的数据，默默重新拉取一遍覆盖当前界面
+            if (updated) {
+              const { data: newData } = await supabase
+                .from('student_mistakes')
+                .select('*')
+                .eq('student_id', studentId)
+                .order('last_wrong_date', { ascending: false });
+                
+              if (newData) {
+                const newGrouped = newData.reduce((acc: GroupedMistakes, record: Record<string, unknown>) => {
+                  const dateStr = record.last_wrong_date ? String(record.last_wrong_date).substring(0, 10) : '未知日期';
+                  if (!acc[dateStr]) acc[dateStr] = [];
+                  acc[dateStr].push({
+                    id: String(record.id),
+                    word: String(record.word),
+                    meaning: record.meaning ? String(record.meaning) : "暂无释义",
+                    example: record.example ? String(record.example) : "暂无例句",
+                    last_wrong_date: dateStr,
+                    status: (record.mistake_count && Number(record.mistake_count) > 0) ? 'learning' : 'mastered'
+                  } as unknown as MistakeRecord);
+                  return acc;
+                }, {});
+                setGroupedRecords(newGrouped);
+              }
+            }
+          })();
+        }
+        // --- 静默补全逻辑结束 ---
+
         // 按日期分组
         const grouped = data.reduce((acc: GroupedMistakes, record: Record<string, unknown>) => {
           const dateStr = record.last_wrong_date ? String(record.last_wrong_date).substring(0, 10) : '未知日期';
@@ -174,25 +223,49 @@ export default function StudentSpace() {
         // 2. 检查 student_mistakes
         const { data: existingRecords } = await supabase
           .from('student_mistakes')
-          .select('id, mistake_count')
+          .select('id, mistake_count, meaning')
           .eq('student_id', currentStudent.id)
           .ilike('word', cleanWord);
 
         if (!existingRecords || existingRecords.length === 0) {
-          // 不存在，插入为未掌握（mistake_count: 1）
+          // 不存在，尝试自动获取 AI 释义
+          let aiMeaning = "暂无释义";
+          let aiExample = "暂无例句";
+          try {
+            const details = await generateWordDetails(cleanWord);
+            aiMeaning = details.meaning || aiMeaning;
+            aiExample = details.example || aiExample;
+          } catch (err) {
+            console.error(`导入时自动获取 ${cleanWord} 释义失败:`, err);
+          }
+
+          // 插入为未掌握（mistake_count: 1）
           await supabase.from('student_mistakes').insert({
             student_id: currentStudent.id,
             word: cleanWord,
             last_wrong_date: today,
-            mistake_count: 1
+            mistake_count: 1,
+            meaning: aiMeaning,
+            example: aiExample
           });
         } else {
           // 已存在，重置状态为未掌握并更新日期
           const record = existingRecords[0];
-          await supabase.from('student_mistakes').update({
+          const updatePayload: any = {
             mistake_count: Math.max(1, record.mistake_count || 1),
             last_wrong_date: today
-          }).eq('id', record.id);
+          };
+          
+          // 如果没有释义，也顺便补充一下
+          if (!record.meaning || record.meaning === "暂无释义" || record.meaning === "点击查看释义 (暂无)") {
+            try {
+              const details = await generateWordDetails(cleanWord);
+              updatePayload.meaning = details.meaning;
+              updatePayload.example = details.example;
+            } catch (err) {}
+          }
+
+          await supabase.from('student_mistakes').update(updatePayload).eq('id', record.id);
         }
       }
 
@@ -227,6 +300,25 @@ export default function StudentSpace() {
   };
 
   const displayRecords = getDisplayRecords();
+
+  const handleDeleteVocab = async (id: string, word: string) => {
+    if (!confirm(`确定要从当前学生的总词库中永久删除单词 "${word}" 吗？此操作不可恢复。`)) return;
+    try {
+      const { error } = await supabase
+        .from('student_mistakes')
+        .delete()
+        .eq('id', id);
+      if (error) throw error;
+      
+      // 重新拉取数据刷新界面
+      if (currentStudent) {
+        await fetchMistakes(currentStudent.id);
+      }
+    } catch (err) {
+      console.error("删除单词失败:", err);
+      alert("删除单词失败");
+    }
+  };
 
   if (!currentStudent) return null;
 
@@ -392,8 +484,15 @@ export default function StudentSpace() {
                         {record.status === 'mastered' ? '已掌握' : '未掌握'}
                       </div>
 
-                      <div className="flex items-baseline gap-3 mb-2 pr-16">
+                      <div className="flex items-baseline justify-between gap-3 mb-2 pr-16">
                         <span className="text-lg font-bold text-slate-800">{record.word}</span>
+                        <button
+                          onClick={() => handleDeleteVocab(record.id, record.word)}
+                          className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                          title="从词库中删除"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                       <p className="text-sm font-medium text-blue-600 mb-3">{record.meaning}</p>
                       <p className="text-sm text-slate-500 italic font-serif leading-relaxed">"{record.example}"</p>
