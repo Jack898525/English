@@ -1,4 +1,4 @@
-import { UploadCloud, FileText, CheckCircle2, X, Download, LayoutTemplate, Loader2, Image as ImageIcon, Users } from "lucide-react";
+import { UploadCloud, FileText, CheckCircle2, X, Download, LayoutTemplate, Loader2, Image as ImageIcon, Users, BookOpen, Check, Ghost, Trash2 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import clsx from "clsx";
 import { useStore, StudentInfo } from "../../store/useStore";
@@ -6,6 +6,7 @@ import { checkWordHistory, saveMistakes, supabase } from "../../supabaseClient";
 import Tesseract, { PSM } from "tesseract.js";
 import { cleanOcrText, generateWorkshopContent, GeneratedGroupData } from "../../aiService";
 import { useReactToPrint } from 'react-to-print';
+import { AnimatePresence, motion } from "framer-motion";
 
 // 假数据：提取的单词结果（已废弃不用，直接由 AI 生成结果）
 
@@ -59,6 +60,13 @@ export default function Workshop() {
   const [previewWords, setPreviewWords] = useState<PreviewWord[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // 词库选题模态框相关
+  const [showVocabModal, setShowVocabModal] = useState(false);
+  const [vocabList, setVocabList] = useState<any[]>([]);
+  const [selectedVocabIds, setSelectedVocabIds] = useState<Set<string>>(new Set());
+  const [isLoadingVocab, setIsLoadingVocab] = useState(false);
+  const [vocabFilter, setVocabFilter] = useState<"all" | "learning" | "mastered">("all");
 
   // PDF 打印逻辑
   const handlePrint = useReactToPrint({
@@ -215,6 +223,47 @@ export default function Workshop() {
         fileInputRef.current.value = '';
       }
     }
+  };
+
+  // 词库选题模态框逻辑
+  const handleOpenVocabModal = async () => {
+    if (!currentStudent) return;
+    setShowVocabModal(true);
+    setIsLoadingVocab(true);
+    try {
+      const { data, error } = await supabase
+        .from('student_mistakes')
+        .select('*')
+        .eq('student_id', currentStudent.id)
+        .order('last_wrong_date', { ascending: false });
+      if (error) throw error;
+      setVocabList(data || []);
+      setSelectedVocabIds(new Set()); // Reset selection
+    } catch (err) {
+      console.error("获取词库失败:", err);
+      alert("获取词库失败");
+    } finally {
+      setIsLoadingVocab(false);
+    }
+  };
+
+  const filteredVocabList = vocabList.filter(item => {
+    if (vocabFilter === "all") return true;
+    const isMastered = !item.mistake_count || Number(item.mistake_count) === 0;
+    if (vocabFilter === "mastered") return isMastered;
+    if (vocabFilter === "learning") return !isMastered;
+    return true;
+  });
+
+  const handleConfirmVocabSelection = () => {
+    const selectedWords = vocabList.filter(v => selectedVocabIds.has(v.id)).map(v => v.word);
+    if (selectedWords.length === 0) {
+      alert("请至少选择一个单词");
+      return;
+    }
+    const newText = selectedWords.join('\n');
+    setInputText(prev => prev ? `${prev}\n${newText}` : newText);
+    setShowVocabModal(false);
   };
 
   // Canvas 图像预处理函数
@@ -414,7 +463,15 @@ export default function Workshop() {
                   </div>
                 )}
               </div>
-              <div className="flex justify-end mt-2">
+              <div className="flex justify-between items-center mt-2">
+                <button 
+                  onClick={handleOpenVocabModal}
+                  disabled={isProcessingImage}
+                  className="text-sm flex items-center gap-1.5 font-medium text-slate-500 hover:text-purple-600 transition-colors"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  从词库中选题
+                </button>
                  <button 
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isProcessingImage}
@@ -619,6 +676,158 @@ export default function Workshop() {
           </div>
         </div>
       </div>
+
+      {/* 词库选题模态框 */}
+      <AnimatePresence>
+        {showVocabModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm">
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full flex flex-col overflow-hidden max-h-[85vh]"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-slate-100 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-purple-100 rounded-full flex items-center justify-center">
+                    <BookOpen className="w-5 h-5 text-purple-600" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-slate-800">从词库中选择单词</h3>
+                    <p className="text-sm text-slate-500">
+                      已选择 {selectedVocabIds.size} 个单词
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setShowVocabModal(false)}
+                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
+                >
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+
+              {/* 过滤 Tabs */}
+              <div className="flex items-center gap-2 px-6 py-3 border-b border-slate-100 bg-slate-50/50">
+                {(["all", "learning", "mastered"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    onClick={() => setVocabFilter(filter)}
+                    className={clsx(
+                      "px-4 py-1.5 rounded-full text-sm font-medium transition-colors",
+                      vocabFilter === filter
+                        ? "bg-purple-100 text-purple-700"
+                        : "text-slate-500 hover:bg-slate-100"
+                    )}
+                  >
+                    {filter === "all" ? "全部" : filter === "learning" ? "未掌握" : "已掌握"}
+                  </button>
+                ))}
+              </div>
+
+              {/* Content */}
+              <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
+                {isLoadingVocab ? (
+                  <div className="flex flex-col items-center justify-center h-48 text-slate-400">
+                    <Loader2 className="w-8 h-8 animate-spin mb-4 text-purple-500" />
+                    <p>正在加载词库数据...</p>
+                  </div>
+                ) : filteredVocabList.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-48 text-slate-400">
+                    <Ghost className="w-12 h-12 mb-4 text-slate-300" />
+                    <p>该分类下暂无单词记录</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {filteredVocabList.map(item => {
+                      const isSelected = selectedVocabIds.has(item.id);
+                      const isMastered = !item.mistake_count || Number(item.mistake_count) === 0;
+                      return (
+                        <div 
+                          key={item.id}
+                          className={clsx(
+                            "flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden",
+                            isSelected 
+                              ? "bg-purple-50 border-purple-200 shadow-sm" 
+                              : "bg-white border-slate-200 hover:border-purple-200 hover:shadow-sm"
+                          )}
+                          onClick={() => {
+                            setSelectedVocabIds(prev => {
+                              const newSet = new Set(prev);
+                              if (newSet.has(item.id)) newSet.delete(item.id);
+                              else newSet.add(item.id);
+                              return newSet;
+                            });
+                          }}
+                        >
+                          {/* 状态角标 */}
+                          <div className={clsx(
+                            "absolute top-0 right-0 px-2 py-0.5 text-[10px] font-bold rounded-bl-lg",
+                            isMastered ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"
+                          )}>
+                            {isMastered ? '已掌握' : '未掌握'}
+                          </div>
+
+                          <div className="flex items-center gap-4 flex-1 overflow-hidden mt-2">
+                            <div className={clsx(
+                              "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
+                              isSelected ? "border-purple-500 bg-purple-500" : "border-slate-300"
+                            )}>
+                              {isSelected && <Check className="w-3 h-3 text-white" />}
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="font-bold text-slate-800 truncate">{item.word}</h4>
+                              <p className="text-xs text-slate-500 truncate">
+                                {item.meaning && item.meaning !== "暂无释义" ? item.meaning : "未获取释义"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="p-6 border-t border-slate-100 bg-white flex justify-between items-center shrink-0">
+                <button
+                  onClick={() => {
+                    const currentFilteredIds = new Set(filteredVocabList.map(v => v.id));
+                    // 检查当前过滤列表是否全部都被选中了
+                    const allFilteredSelected = Array.from(currentFilteredIds).every(id => selectedVocabIds.has(id));
+                    
+                    setSelectedVocabIds(prev => {
+                      const newSet = new Set(prev);
+                      if (allFilteredSelected) {
+                        // 如果全选了，就取消当前列表的选中状态
+                        currentFilteredIds.forEach(id => newSet.delete(id));
+                      } else {
+                        // 否则把当前列表的都选中
+                        currentFilteredIds.forEach(id => newSet.add(id));
+                      }
+                      return newSet;
+                    });
+                  }}
+                  className="text-sm font-medium text-purple-600 hover:text-purple-700"
+                >
+                  {filteredVocabList.every(v => selectedVocabIds.has(v.id)) && filteredVocabList.length > 0 ? "取消全选 (当前列表)" : "全选 (当前列表)"}
+                </button>
+
+                <button
+                  onClick={handleConfirmVocabSelection}
+                  disabled={selectedVocabIds.size === 0}
+                  className="flex items-center gap-2 px-8 py-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold shadow-lg shadow-purple-500/20 transition-all hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0 disabled:cursor-not-allowed"
+                >
+                  <Check className="w-5 h-5" />
+                  确认导入
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* 柔和的 Toast 提示 */}
       <div 

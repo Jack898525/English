@@ -70,6 +70,7 @@ export default function Classroom() {
   const [vocabList, setVocabList] = useState<any[]>([]);
   const [selectedVocabIds, setSelectedVocabIds] = useState<Set<string>>(new Set());
   const [isLoadingVocab, setIsLoadingVocab] = useState(false);
+  const [vocabFilter, setVocabFilter] = useState<"all" | "learning" | "mastered">("all");
 
   // 如果没有选中学生，默认回退或者处理
   useEffect(() => {
@@ -202,6 +203,14 @@ export default function Classroom() {
   };
 
 
+
+  const filteredVocabList = vocabList.filter(item => {
+    if (vocabFilter === "all") return true;
+    const isMastered = !item.mistake_count || Number(item.mistake_count) === 0;
+    if (vocabFilter === "mastered") return isMastered;
+    if (vocabFilter === "learning") return !isMastered;
+    return true;
+  });
 
   const handleStartFromVocab = () => {
     const selectedWords = vocabList.filter(v => selectedVocabIds.has(v.id));
@@ -867,6 +876,24 @@ export default function Classroom() {
                 </button>
               </div>
 
+              {/* 过滤 Tabs */}
+              <div className="flex items-center gap-2 px-6 py-3 border-b border-slate-100 bg-slate-50/50">
+                {(["all", "learning", "mastered"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    onClick={() => setVocabFilter(filter)}
+                    className={clsx(
+                      "px-4 py-1.5 rounded-full text-sm font-medium transition-colors",
+                      vocabFilter === filter
+                        ? "bg-purple-100 text-purple-700"
+                        : "text-slate-500 hover:bg-slate-100"
+                    )}
+                  >
+                    {filter === "all" ? "全部" : filter === "learning" ? "未掌握" : "已掌握"}
+                  </button>
+                ))}
+              </div>
+
               {/* Content */}
               <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
                 {isLoadingVocab ? (
@@ -874,20 +901,21 @@ export default function Classroom() {
                     <Loader2 className="w-8 h-8 animate-spin mb-4 text-purple-500" />
                     <p>正在加载词库数据...</p>
                   </div>
-                ) : vocabList.length === 0 ? (
+                ) : filteredVocabList.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-48 text-slate-400">
                     <Ghost className="w-12 h-12 mb-4 text-slate-300" />
-                    <p>该学生词库中暂无单词记录</p>
+                    <p>该分类下暂无单词记录</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {vocabList.map(item => {
+                    {filteredVocabList.map(item => {
                       const isSelected = selectedVocabIds.has(item.id);
+                      const isMastered = !item.mistake_count || Number(item.mistake_count) === 0;
                       return (
                         <div 
                           key={item.id}
                           className={clsx(
-                            "flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer",
+                            "flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden",
                             isSelected 
                               ? "bg-purple-50 border-purple-200 shadow-sm" 
                               : "bg-white border-slate-200 hover:border-purple-200 hover:shadow-sm"
@@ -901,7 +929,15 @@ export default function Classroom() {
                             });
                           }}
                         >
-                          <div className="flex items-center gap-4 flex-1 overflow-hidden">
+                          {/* 状态角标 */}
+                          <div className={clsx(
+                            "absolute top-0 right-0 px-2 py-0.5 text-[10px] font-bold rounded-bl-lg",
+                            isMastered ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"
+                          )}>
+                            {isMastered ? '已掌握' : '未掌握'}
+                          </div>
+
+                          <div className="flex items-center gap-4 flex-1 overflow-hidden mt-2">
                             <div className={clsx(
                               "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
                               isSelected ? "border-purple-500 bg-purple-500" : "border-slate-300"
@@ -926,15 +962,25 @@ export default function Classroom() {
               <div className="p-6 border-t border-slate-100 bg-white flex justify-between items-center shrink-0">
                 <button
                   onClick={() => {
-                    if (selectedVocabIds.size === vocabList.length) {
-                      setSelectedVocabIds(new Set());
-                    } else {
-                      setSelectedVocabIds(new Set(vocabList.map(v => v.id)));
-                    }
+                    const currentFilteredIds = new Set(filteredVocabList.map(v => v.id));
+                    // 检查当前过滤列表是否全部都被选中了
+                    const allFilteredSelected = Array.from(currentFilteredIds).every(id => selectedVocabIds.has(id));
+                    
+                    setSelectedVocabIds(prev => {
+                      const newSet = new Set(prev);
+                      if (allFilteredSelected) {
+                        // 如果全选了，就取消当前列表的选中状态
+                        currentFilteredIds.forEach(id => newSet.delete(id));
+                      } else {
+                        // 否则把当前列表的都选中
+                        currentFilteredIds.forEach(id => newSet.add(id));
+                      }
+                      return newSet;
+                    });
                   }}
                   className="text-sm font-medium text-purple-600 hover:text-purple-700"
                 >
-                  {selectedVocabIds.size === vocabList.length ? "取消全选" : "全选"}
+                  {filteredVocabList.every(v => selectedVocabIds.has(v.id)) && filteredVocabList.length > 0 ? "取消全选 (当前列表)" : "全选 (当前列表)"}
                 </button>
 
                 <button
