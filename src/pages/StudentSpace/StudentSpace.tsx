@@ -31,6 +31,10 @@ export default function StudentSpace() {
   // 额外添加一个状态过滤器：全部 / 未掌握 / 已掌握
   const [statusFilter, setStatusFilter] = useState<"all" | "learning" | "mastered">("all");
 
+  // 批量删除相关状态
+  const [isDeleteMode, setIsDeleteMode] = useState(false);
+  const [selectedDeleteIds, setSelectedDeleteIds] = useState<Set<string>>(new Set());
+
   // 补充生词弹窗状态
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"text" | "image">("text");
@@ -301,6 +305,39 @@ export default function StudentSpace() {
 
   const displayRecords = getDisplayRecords();
 
+  const handleBatchDelete = async () => {
+    if (selectedDeleteIds.size === 0) return;
+    if (!confirm(`确定要从词库中永久删除这 ${selectedDeleteIds.size} 个单词吗？此操作不可恢复。`)) return;
+    
+    try {
+      const { error } = await supabase
+        .from('student_mistakes')
+        .delete()
+        .in('id', Array.from(selectedDeleteIds));
+        
+      if (error) throw error;
+      
+      // 重新拉取数据刷新界面，并重置删除模式
+      if (currentStudent) {
+        await fetchMistakes(currentStudent.id);
+        setSelectedDeleteIds(new Set());
+        setIsDeleteMode(false);
+      }
+    } catch (err) {
+      console.error("批量删除单词失败:", err);
+      alert("批量删除单词失败");
+    }
+  };
+
+  const toggleRecordSelection = (id: string) => {
+    setSelectedDeleteIds(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(id)) newSet.delete(id);
+      else newSet.add(id);
+      return newSet;
+    });
+  };
+
   const handleDeleteVocab = async (id: string, word: string) => {
     if (!confirm(`确定要从当前学生的总词库中永久删除单词 "${word}" 吗？此操作不可恢复。`)) return;
     try {
@@ -346,25 +383,61 @@ export default function StudentSpace() {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <button 
-            onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg transition-colors shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            补充试卷/课外生词
-          </button>
-          <button 
-            onClick={() => {
-              const today = new Date().toISOString().split('T')[0];
-              useStore.getState().setClassDate(today);
-              navigate('/classroom');
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm"
-          >
-            <PlayCircle className="w-4 h-4" />
-            开始今日课堂
-          </button>
-        </div>
+                  <button
+                    onClick={() => {
+                      if (isDeleteMode) {
+                        setIsDeleteMode(false);
+                        setSelectedDeleteIds(new Set());
+                      } else {
+                        setIsDeleteMode(true);
+                      }
+                    }}
+                    className={clsx(
+                      "flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors shadow-sm border",
+                      isDeleteMode 
+                        ? "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200" 
+                        : "bg-white text-red-500 border-red-100 hover:bg-red-50"
+                    )}
+                  >
+                    {isDeleteMode ? (
+                      <>取消管理</>
+                    ) : (
+                      <><Trash2 className="w-4 h-4" /> 批量删除</>
+                    )}
+                  </button>
+
+                  {isDeleteMode ? (
+                    <button 
+                      onClick={handleBatchDelete}
+                      disabled={selectedDeleteIds.size === 0}
+                      className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      确认删除 ({selectedDeleteIds.size})
+                    </button>
+                  ) : (
+                    <>
+                      <button 
+                        onClick={() => setIsModalOpen(true)}
+                        className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg transition-colors shadow-sm"
+                      >
+                        <Plus className="w-4 h-4" />
+                        补充试卷/课外生词
+                      </button>
+                      <button 
+                        onClick={() => {
+                          const today = new Date().toISOString().split('T')[0];
+                          useStore.getState().setClassDate(today);
+                          navigate('/classroom');
+                        }}
+                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm"
+                      >
+                        <PlayCircle className="w-4 h-4" />
+                        开始今日课堂
+                      </button>
+                    </>
+                  )}
+                </div>
       </header>
 
       {/* 内容区: 两栏布局 */}
@@ -475,24 +548,59 @@ export default function StudentSpace() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {displayRecords.map((record) => (
-                    <div key={record.id} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden">
-                      {/* 状态标记角标 */}
-                      <div className={clsx(
-                        "absolute top-0 right-0 px-3 py-1 text-xs font-bold rounded-bl-lg",
-                        record.status === 'mastered' ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"
-                      )}>
-                        {record.status === 'mastered' ? '已掌握' : '未掌握'}
-                      </div>
+                    <div 
+                      key={record.id} 
+                      className={clsx(
+                        "p-5 rounded-xl border shadow-sm transition-all relative overflow-hidden",
+                        isDeleteMode ? "cursor-pointer" : "",
+                        selectedDeleteIds.has(record.id) 
+                          ? "bg-red-50 border-red-200" 
+                          : "bg-white border-slate-200 hover:shadow-md"
+                      )}
+                      onClick={() => {
+                        if (isDeleteMode) toggleRecordSelection(record.id);
+                      }}
+                    >
+                      {/* 多选框 (删除模式下显示) */}
+                      {isDeleteMode && (
+                        <div className={clsx(
+                          "absolute top-4 right-4 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors",
+                          selectedDeleteIds.has(record.id) ? "border-red-500 bg-red-500" : "border-slate-300 bg-white"
+                        )}>
+                          {selectedDeleteIds.has(record.id) && <Check className="w-3 h-3 text-white" />}
+                        </div>
+                      )}
+
+                      {/* 状态标记角标 (非删除模式下显示) */}
+                      {!isDeleteMode && (
+                        <div className={clsx(
+                          "absolute top-0 right-0 px-3 py-1 text-xs font-bold rounded-bl-lg",
+                          record.status === 'mastered' ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"
+                        )}>
+                          {record.status === 'mastered' ? '已掌握' : '未掌握'}
+                        </div>
+                      )}
 
                       <div className="flex items-baseline justify-between gap-3 mb-2 pr-16">
-                        <span className="text-lg font-bold text-slate-800">{record.word}</span>
-                        <button
-                          onClick={() => handleDeleteVocab(record.id, record.word)}
-                          className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                          title="从词库中删除"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <span className={clsx(
+                          "text-lg font-bold",
+                          selectedDeleteIds.has(record.id) ? "text-red-800" : "text-slate-800"
+                        )}>
+                          {record.word}
+                        </span>
+                        {/* 旧的单点删除按钮，仅在非批量模式下显示 */}
+                        {!isDeleteMode && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteVocab(record.id, record.word);
+                            }}
+                            className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                            title="从词库中删除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                       <p className="text-sm font-medium text-blue-600 mb-3">{record.meaning}</p>
                       <p className="text-sm text-slate-500 italic font-serif leading-relaxed">"{record.example}"</p>

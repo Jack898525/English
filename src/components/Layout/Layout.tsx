@@ -20,9 +20,11 @@ export default function Layout() {
 
         <div className="h-16 flex items-center justify-between px-6">
           <div className="flex items-center gap-3">
+            {/* 图标和顶部标题 */}
             <BookOpen className="w-6 h-6" />
             <h1 className="text-xl font-bold tracking-wide">English TA System</h1>
           </div>
+          {/* 下面第一行在定义导航栏风格 第二行在输入用户名 第三行用作头像的外层盒子  第四行是头像 */}
           <div className="flex items-center gap-4">
             <span className="text-sm font-medium">Teacher Admin</span>
             <div className="w-8 h-8 rounded-full bg-blue-700 flex items-center justify-center border border-blue-600">
@@ -31,7 +33,7 @@ export default function Layout() {
           </div>
         </div>
         {/* 顶部导航菜单 */}
-        //bg-blue-900/40 900表示深蓝色 40表示透明度为40%的半透明 broder-t代表顶部边框 
+        
         <div className="bg-blue-900/40 px-6 py-3 border-t border-blue-700/50 shadow-inner">
           <nav className="flex space-x-4">
             {navItems.map((item) => {
@@ -40,8 +42,11 @@ export default function Layout() {
                 <NavLink
                   key={item.path}
                   to={item.path}
+                  //isActive 是路由匹配 检查当前导航栏是否被选中
                   className={({ isActive }) =>
                     clsx(
+                      {/* 所有导航栏公用的样式 transition-all 表示所有属性都平滑过渡, duration-300 表示过渡时间为300ms */},
+                      {/* whitespace表示文字处理，nowrap表示不换行，第二行代表悬停时的样式 */},
                       "group flex-1 flex items-center justify-center gap-2.5 px-5 py-2.5 text-sm font-medium rounded-lg transition-all duration-300 ease-in-out whitespace-nowrap border border-transparent",
                       "hover:bg-blue-800/60 hover:border-blue-400/30 hover:text-white hover:shadow-sm",
                       isActive
@@ -50,6 +55,7 @@ export default function Layout() {
                     )
                   }
                 >
+                  {/* 设置了图标的样式，group-hover:scale-110 表示鼠标悬停时图标放大10% */}
                   <Icon className={clsx("w-4 h-4", "transition-transform duration-300 group-hover:scale-110")} />
                   <span>{item.name}</span>
                 </NavLink>
@@ -61,7 +67,9 @@ export default function Layout() {
 
       <div className="flex flex-1 overflow-hidden">
         {/* 主内容区 */}
+        {/* overflow-auto 表示当内容超出容器时，显示滚动条 */}
         <main className="flex-1 p-6 overflow-auto">
+          {/* 下一行div定义的盒子显示的是下一层白色卡片 也就是主页面 */}
           <div className="bg-white rounded-xl shadow-sm border border-slate-100 min-h-full p-8">
             <Outlet />
           </div>
